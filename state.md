@@ -86,6 +86,8 @@ last_updated: 2026-09-25
 
 - 2026-09-25: Despliegue de Pages pasado a GitHub Actions. Antes era manual: build local, rama huerfana `gh-pages` y `push -f`, y un push a `master` no actualizaba la web. Build verificado antes desde un clon limpio: `pnpm install --frozen-lockfile`, 123 tests verdes, `dist/` con los 52 mp3. La rama `gh-pages` se conserva en el remoto como rollback (`build_type=legacy`, fuente `gh-pages` /).
 
+- 2026-09-27: Rama `gh-pages` archivada. Tres despliegues por Actions verdes (2026-09-24 a 2026-09-26) y la web respondiendo 200. Tag anotado `archive/gh-pages` en su punta (`4bcd8c5`, build de `48e4292`), rama borrada en el remoto y en local. Rollback: `git push origin archive/gh-pages^{commit}:refs/heads/gh-pages` y volver Pages a `build_type=legacy`, fuente `gh-pages` /.
+
 ## TODO
 
 - [x] Campo `instruction` en cues — implementado 2026-06-07.
