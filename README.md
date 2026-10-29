@@ -6,7 +6,7 @@
 
 Audiovisual/music app for guided sessions with audio, cues and practice history.
 
-**Live:** https://memoriainfinita.github.io/sadhana/
+**Live:** https://memoriainfinita.github.io/sadhana/ · **Guide:** [how to use it](docs/guide/README.md)
 
 ![sadhana in Practice mode: a 24-minute session running, the countdown and the list of cues with the current one highlighted](docs/sadhana-demo.png)
 
@@ -39,6 +39,8 @@ pnpm dev     # development server
 pnpm build   # production build
 pnpm test    # tests (vitest)
 ```
+
+The guide's screenshots come from `scripts/screenshots.mjs` (see its header), against `vite preview`.
 
 ## Features
 
