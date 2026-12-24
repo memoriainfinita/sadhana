@@ -1,19 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { CUE_COLORS, DEFAULT_PRESETS, presetDurationSeconds, resolvePresetName } from './presets.js';
+import { CUE_COLORS, DEFAULT_PRESETS } from './presets.js';
 import { SOUND_OPTIONS } from './sounds.js';
-
-describe('resolvePresetName', () => {
-  // t stub: returns translated name for known default ids, echoes the key otherwise
-  const t = (key) => (key === 'presets.default-yoga-nidra' ? 'Yoga Nidra' : key);
-
-  test('returns translated name for a default preset id', () => {
-    expect(resolvePresetName({ id: 'default-yoga-nidra', name: 'X' }, t)).toBe('Yoga Nidra');
-  });
-
-  test('falls back to literal name for a user preset (key echoes back)', () => {
-    expect(resolvePresetName({ id: 'abc-123', name: 'Mi preset' }, t)).toBe('Mi preset');
-  });
-});
 
 const REQUIRED_CUE_FIELDS = ['id', 'name', 'sound', 'time', 'duration', 'volume', 'fadeIn', 'fadeOut', 'instruction', 'instructionDuration'];
 const validSounds = new Set(SOUND_OPTIONS.map((o) => o.value));
@@ -57,22 +44,6 @@ describe('default presets', () => {
       expect(preset.durationSeconds, `${preset.name} missing durationSeconds`).toBeGreaterThan(0);
       expect(preset.durationSeconds, `${preset.name} duration shorter than last cue`).toBeGreaterThanOrEqual(lastCueStart);
     });
-  });
-
-  test('presetDurationSeconds uses the stored durationSeconds when present', () => {
-    const preset = { durationSeconds: 900, cues: [{ time: 1800, duration: 60 }] };
-    expect(presetDurationSeconds(preset)).toBe(900);
-  });
-
-  test('presetDurationSeconds derives from last cue end, rounded up to a minute', () => {
-    const preset = { cues: [{ time: 60, duration: 30 }, { time: 1770, duration: 120 }] };
-    // last cue ends at 1890s -> rounds up to 1920s (32 min)
-    expect(presetDurationSeconds(preset)).toBe(1920);
-  });
-
-  test('presetDurationSeconds falls back to a 60s minimum for empty cues', () => {
-    expect(presetDurationSeconds({ cues: [] })).toBe(60);
-    expect(presetDurationSeconds({})).toBe(60);
   });
 
   test('every cue starts within its own session, whatever its length', () => {

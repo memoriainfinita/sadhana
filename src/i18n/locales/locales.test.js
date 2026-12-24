@@ -3,8 +3,9 @@ import { describe, expect, test } from 'vitest';
 import es from './es.js';
 import en from './en.js';
 import { translate } from '../translate.js';
-import { DEFAULT_PRESETS, resolvePresetName } from '../../domain/presets.js';
-import { resolveInstruction } from '../../domain/cues.js';
+import { DEFAULT_PRESETS } from '../../domain/presets.js';
+import { DEFAULT_CUES } from '../../domain/cues.js';
+import { cueInstruction as resolveInstruction, cueName, cueNotes, presetName as resolvePresetName } from '../../domain/content.js';
 
 function keyPaths(obj, prefix = '') {
   return Object.entries(obj).flatMap(([k, v]) => {
@@ -48,6 +49,16 @@ describe('default preset content resolves in both languages', () => {
         expect(text.length, `${cue.id} instruction empty in ${lang}`).toBeGreaterThan(0);
       });
     });
+  });
+
+  test('every cue name and note that comes with the app has its English text', () => {
+    const cues = [...DEFAULT_CUES, ...DEFAULT_PRESETS.flatMap((p) => p.cues)];
+    const names = cues.filter((c) => !(c.name in en.cueNames)).map((c) => c.name);
+    expect(names).toEqual([]);
+    expect(cues.filter((c) => c.notes && !en.cueNotes[c.id]).map((c) => c.id)).toEqual([]);
+    expect(cueName(DEFAULT_CUES[0], t('en'))).toBe('Opening bell');
+    expect(cueName(DEFAULT_CUES[0], t('es'))).toBe('Campana inicial');
+    expect(cueNotes(DEFAULT_CUES[0], t('en'))).toBe('Dry entrance to mark the start.');
   });
 
   test('English is actually English, not the Spanish literal falling through', () => {

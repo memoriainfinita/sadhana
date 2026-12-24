@@ -1,8 +1,9 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Plus, Search, Undo2 } from 'lucide-react';
 import { formatClockTime, sortCuesByTime } from '../domain/cues.js';
 import { createTimelineTicks } from '../domain/timeline.js';
 import { stepFromKey } from '../domain/keyboard.js';
+import { cueName } from '../domain/content.js';
 import { TrackClip } from './TrackClip.jsx';
 import { useT } from '../i18n/useT.js';
 
@@ -28,7 +29,8 @@ export function Timeline({
   const [draggingId, setDraggingId] = useState(null);
   const [playheadDragging, setPlayheadDragging] = useState(false);
   const mapRef = useRef(null);
-  const visibleCues = sorted.filter((cue) => cue.name.toLowerCase().includes(query.toLowerCase()));
+  const dragCount = useRef(0);   // tells one drag from the next, so that each is one undo step
+  const visibleCues = sorted.filter((cue) => cueName(cue, t).toLowerCase().includes(query.toLowerCase()));
   const ticks = createTimelineTicks(durationSeconds);
   const progress = Math.min(1, elapsedSeconds / durationSeconds) * 100;
   const markerPosition = (cue) => Math.min(100, Math.max(0, (cue.time / durationSeconds) * 100));
@@ -41,6 +43,7 @@ export function Timeline({
 
   function handleMarkerPointerDown(cue, event) {
     event.currentTarget.setPointerCapture(event.pointerId);
+    dragCount.current += 1;
     setDraggingId(cue.id);
     onSelectCue(cue.id);
   }
@@ -50,7 +53,8 @@ export function Timeline({
     const rect = mapRef.current?.getBoundingClientRect();
     if (!rect) return;
     const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
-    onMoveCue(cue.id, Math.round(ratio * durationSeconds));
+    const time = Math.round(ratio * durationSeconds);
+    if (time !== cue.time) onMoveCue(cue.id, time, dragCount.current);
   }
 
   function handleMarkerPointerUp() {
@@ -118,13 +122,7 @@ export function Timeline({
         </div>
         <label className="duration-control">
           <span>{t('timeline.duration')}</span>
-          <input
-            type="number"
-            min="1"
-            max="180"
-            value={Math.round(durationSeconds / 60)}
-            onChange={(event) => onDurationChange(Number(event.target.value))}
-          />
+          <DurationInput minutes={Math.round(durationSeconds / 60)} onCommit={onDurationChange} />
           <span>{t('timeline.min')}</span>
         </label>
       </div>
@@ -143,16 +141,17 @@ export function Timeline({
             className={markerClassName(cue)}
             style={{ left: `${markerPosition(cue)}%`, '--cue-color': cue.color }}
             type="button"
-            aria-label={t('timeline.cueAria', { name: cue.name })}
+            aria-label={t('timeline.cueAria', { name: cueName(cue, t) })}
             aria-pressed={cue.id === selectedCueId}
             onPointerDown={(e) => handleMarkerPointerDown(cue, e)}
             onPointerMove={(e) => handleMarkerPointerMove(cue, e)}
             onPointerUp={handleMarkerPointerUp}
+            onPointerCancel={handleMarkerPointerUp}
             onKeyDown={(e) => handleMarkerKeyDown(cue, e)}
           >
             <span />
             <strong>{formatClockTime(cue.time)}</strong>
-            <em>{cue.name}</em>
+            <em>{cueName(cue, t)}</em>
           </button>
         ))}
         <div
@@ -168,6 +167,7 @@ export function Timeline({
           onPointerDown={handlePlayheadPointerDown}
           onPointerMove={handlePlayheadPointerMove}
           onPointerUp={handlePlayheadPointerUp}
+          onPointerCancel={handlePlayheadPointerUp}
           onKeyDown={handlePlayheadKeyDown}
         >
           <span>{formatClockTime(elapsedSeconds)}</span>
@@ -198,12 +198,40 @@ export function Timeline({
   );
 }
 
+// Applied on Enter or on leaving the field: "45" passes through "4", which would end a running session.
+function DurationInput({ minutes, onCommit }) {
+  const [text, setText] = useState(String(minutes));
+  useEffect(() => setText(String(minutes)), [minutes]);
+
+  function commit() {
+    const value = Math.min(1440, Math.max(1, Math.round(Number(text))));
+    if (!text.trim() || !Number.isFinite(value)) setText(String(minutes));
+    else {
+      setText(String(value));
+      if (value !== minutes) onCommit(value);
+    }
+  }
+
+  return (
+    <input
+      type="number"
+      min="1"
+      max="1440"
+      value={text}
+      onChange={(event) => setText(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => { if (event.key === 'Enter') commit(); }}
+    />
+  );
+}
+
 function TrackRow({ cue, selected, durationSeconds, onSelectCue, onResizeCue, onFadeCue }) {
   const lineRef = useRef(null);
 
   function handleKeyDown(event) {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
+      event.stopPropagation();
       onSelectCue(cue.id);
     }
   }

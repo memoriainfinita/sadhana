@@ -1,23 +1,3 @@
-// Single source of truth for a preset's session length: the stored
-// durationSeconds, or — for presets saved before that field existed — the end
-// of the last cue rounded up to a whole minute (minimum 60s).
-export function presetDurationSeconds(preset) {
-  if (typeof preset?.durationSeconds === 'number') return preset.durationSeconds;
-  const lastCueEnd = (preset?.cues ?? []).reduce(
-    (max, cue) => Math.max(max, cue.time + (cue.duration ?? 0)),
-    0
-  );
-  return Math.max(60, Math.ceil(lastCueEnd / 60) * 60);
-}
-
-// Default presets are app content (translated by id); user presets show their
-// literal name. t echoes the key back on miss, which is how we detect a user preset.
-export function resolvePresetName(preset, t) {
-  const key = `presets.${preset.id}`;
-  const translated = t(key);
-  return translated === key ? preset.name : translated;
-}
-
 // Semantic colour language for cue clips: a cue's colour encodes its role in
 // the session, so the timeline reads at a glance across every preset.
 export const CUE_COLORS = {

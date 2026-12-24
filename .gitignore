@@ -2,6 +2,7 @@ node_modules/
 dist/
 docs/*
 !docs/sadhana-*.png
+!docs/guide/
 .claude/
 openspec/
 .backups/

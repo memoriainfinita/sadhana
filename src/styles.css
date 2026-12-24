@@ -999,8 +999,21 @@ p {
   resize: vertical;
 }
 
-.check-row {
-  justify-content: flex-start;
+.global-panel .check-row,
+.cue-inspector .check-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cue-inspector input[type="checkbox"] {
+  width: auto;
+  min-height: 0;
+}
+
+.global-panel button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .accent-presets {

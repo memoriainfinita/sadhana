@@ -1,4 +1,5 @@
 import { ChevronDown, ChevronUp, Maximize2, Minimize2, Pause, Pencil, Play, RotateCcw, RotateCw, Square } from 'lucide-react';
+import { cueName } from '../domain/content.js';
 import { getRemainingSeconds } from '../domain/session.js';
 import { useT } from '../i18n/useT.js';
 
@@ -82,7 +83,7 @@ export function TimerPanel({ session, onStart, onPause, onResume, onStop, onNudg
         <div className="timer-cue-list">
           {cues.map((cue) => (
             <div key={cue.id} className={cue.id === playingCueId ? 'practice-cue active' : 'practice-cue'}>
-              <span>{cue.name}</span>
+              <span>{cueName(cue, t)}</span>
               <strong>{Math.floor(cue.time / 60)}:{String(cue.time % 60).padStart(2, '0')}</strong>
             </div>
           ))}

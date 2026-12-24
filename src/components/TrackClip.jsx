@@ -1,5 +1,7 @@
 import { useRef, useState } from 'react';
 import { formatClockTime } from '../domain/cues.js';
+import { cueName } from '../domain/content.js';
+import { useT } from '../i18n/useT.js';
 import { pxDeltaToSeconds, clampDuration, clampFadeIn, clampFadeOut } from '../domain/clip.js';
 
 export function TrackClip({
@@ -11,6 +13,7 @@ export function TrackClip({
   onResizeCue,
   onFadeCue,
 }) {
+  const t = useT();
   const [dragType, setDragType] = useState(null); // null | 'resize' | 'fadeIn' | 'fadeOut'
   const [localDuration, setLocalDuration] = useState(cue.duration);
   const [localFadeIn, setLocalFadeIn] = useState(cue.fadeIn);
@@ -97,7 +100,7 @@ export function TrackClip({
       <div className="clip-ramp-in" style={{ width: `${rampInWidth}%` }} />
       <div className="clip-ramp-out" style={{ width: `${rampOutWidth}%` }} />
       <span>{formatClockTime(cue.time)}</span>
-      <strong>{cue.name}</strong>
+      <strong>{cueName(cue, t)}</strong>
       <div className="clip-fade-in-handle" aria-hidden="true" {...handleEvents('fadeIn')} />
       <div className="clip-fade-out-handle" aria-hidden="true" {...handleEvents('fadeOut')} />
       <div className="clip-resize-handle" aria-hidden="true" {...handleEvents('resize')} />

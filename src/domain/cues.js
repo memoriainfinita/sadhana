@@ -49,7 +49,7 @@ export const DEFAULT_CUES = [
   },
   {
     id: 'breath',
-    name: 'Respiracion',
+    name: 'Respiración',
     kind: 'fx',
     icon: 'breath',
     color: '#e0c46f',
@@ -118,17 +118,6 @@ export function updateCue(cues, cueId, updates) {
   return cues.map((cue) => (cue.id === cueId ? { ...cue, ...updates } : cue));
 }
 
-// Default-preset instructions are app content (translated by cue id); the ones
-// a user types in the inspector show verbatim. t echoes the key back on a miss,
-// which is how we tell the two apart — the same trick as resolvePresetName.
-export function resolveInstruction(cue, t) {
-  const instruction = cue?.instruction ?? '';
-  if (!instruction) return '';
-  const key = `cueInstructions.${cue.id}`;
-  const translated = t(key);
-  return translated === key ? instruction : translated;
-}
-
 export function getActiveInstructionCue(cues, elapsedSeconds) {
   // A cue's instruction is active during [time, time + instructionDuration).
   // On overlap, the cue with the greatest time wins (the most recent one).
@@ -146,8 +135,9 @@ export function getActiveInstructionCue(cues, elapsedSeconds) {
   return active;
 }
 
-export function getActiveInstruction(cues, elapsedSeconds, t) {
-  return resolveInstruction(getActiveInstructionCue(cues, elapsedSeconds), t);
+// The last cue to have started, whether or not it still sounds.
+export function getLastStartedCue(cues, elapsedSeconds) {
+  return cues.reduce((last, cue) => (cue.time <= elapsedSeconds && (!last || cue.time >= last.time) ? cue : last), null);
 }
 
 export function clampCueTime(seconds, durationSeconds) {
@@ -158,10 +148,10 @@ function createCueId() {
   return `cue-${globalThis.crypto?.randomUUID?.() ?? Date.now()}`;
 }
 
-export function createCue({ atTime = 0, durationSeconds = 24 * 60 } = {}) {
+export function createCue({ atTime = 0, durationSeconds = 24 * 60, name = 'Nueva cue' } = {}) {
   return {
     id: createCueId(),
-    name: 'Nueva cue',
+    name,
     kind: 'bell',
     icon: 'bell',
     color: '#f6a133',
@@ -177,11 +167,11 @@ export function createCue({ atTime = 0, durationSeconds = 24 * 60 } = {}) {
   };
 }
 
-export function duplicateCue(cue, { durationSeconds = 24 * 60, offsetSeconds = 30 } = {}) {
+export function duplicateCue(cue, { durationSeconds = 24 * 60, offsetSeconds = 30, name = `${cue.name} copia` } = {}) {
   return {
     ...cue,
     id: createCueId(),
-    name: `${cue.name} copia`,
+    name,
     time: clampCueTime(cue.time + offsetSeconds, durationSeconds),
   };
 }

@@ -1,3 +1,6 @@
+export const MIN_DURATION_SECONDS = 60;
+export const MAX_DURATION_SECONDS = 24 * 60 * 60;
+
 export function createSessionState({ durationSeconds = 24 * 60 } = {}) {
   return {
     status: 'idle',
@@ -7,6 +10,13 @@ export function createSessionState({ durationSeconds = 24 * 60 } = {}) {
     accumulatedPauseMs: 0,
     elapsedSeconds: 0,
   };
+}
+
+// Seconds into the session at this instant, with decimals: the state only keeps whole ones.
+export function elapsedAt(state, now) {
+  if (state.startedAt === null) return state.elapsedSeconds;
+  const until = state.status === 'paused' ? state.pausedAt : now;
+  return Math.min(state.durationSeconds, Math.max(0, (until - state.startedAt - state.accumulatedPauseMs) / 1000));
 }
 
 export function getRemainingSeconds(state) {
@@ -30,21 +40,22 @@ export function sessionDisplay(item, t, fmtDuration, fmtDate) {
 export function sessionReducer(state, action) {
   switch (action.type) {
     case 'setDuration': {
-      return {
-        ...state,
-        durationSeconds: Math.max(60, Number(action.durationSeconds) || state.durationSeconds),
-        elapsedSeconds: 0,
-      };
+      const durationSeconds = Math.min(MAX_DURATION_SECONDS,
+        Math.max(MIN_DURATION_SECONDS, Number(action.durationSeconds) || state.durationSeconds));
+      if (state.status === 'complete') return createSessionState({ durationSeconds });
+      return { ...state, durationSeconds, elapsedSeconds: Math.min(state.elapsedSeconds, durationSeconds) };
     }
     case 'start': {
       if (state.status === 'running') return state;
+      // From the playhead, unless it is at the end.
+      const from = state.status === 'idle' && state.elapsedSeconds < state.durationSeconds ? state.elapsedSeconds : 0;
       return {
         ...state,
         status: 'running',
-        startedAt: action.now,
+        startedAt: action.now - from * 1000,
         pausedAt: null,
         accumulatedPauseMs: 0,
-        elapsedSeconds: 0,
+        elapsedSeconds: from,
       };
     }
     case 'pause': {
@@ -81,13 +92,16 @@ export function sessionReducer(state, action) {
         0,
         Math.min(state.durationSeconds, state.elapsedSeconds + action.seconds)
       );
+      // Going back from the end leaves the session ready to start there.
+      if (state.status === 'complete') {
+        return { ...createSessionState({ durationSeconds: state.durationSeconds }), elapsedSeconds };
+      }
+      if (state.status === 'idle') return { ...state, elapsedSeconds };
+      const reference = state.status === 'paused' ? state.pausedAt : action.now;
       return {
         ...state,
         elapsedSeconds,
-        startedAt:
-          state.status === 'running' && state.startedAt !== null
-            ? Date.now() - elapsedSeconds * 1000 - state.accumulatedPauseMs
-            : state.startedAt,
+        startedAt: reference - elapsedSeconds * 1000 - state.accumulatedPauseMs,
       };
     }
     case 'stop':

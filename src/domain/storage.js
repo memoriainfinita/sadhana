@@ -1,9 +1,13 @@
+import { normalizeList, normalizePreset, normalizeSession } from './normalize.js';
+
 export const STORAGE_KEYS = {
   presets: 'sadhana.presets',
   sessions: 'sadhana.sessions',
   showSoundNames: 'sadhana.showSoundNames',
   examplesCleaned: 'sadhana.examplesCleaned',
   lang: 'sadhana.lang',
+  settings: 'sadhana.settings',
+  draft: 'sadhana.draft',
 };
 
 const OLD_SAMPLE_IDS = new Set([
@@ -36,34 +40,32 @@ export function readJson(storage, key, fallback) {
   }
 }
 
-export function writeJson(storage, key, value) {
-  storage.setItem(key, JSON.stringify(value));
+let reportWriteError = () => {};
+export function onWriteError(handler) {
+  reportWriteError = handler;
 }
 
-const USER_PRESET_LIMIT = 12;
-
-function isDefaultPreset(item) {
-  return typeof item?.id === 'string' && item.id.startsWith('default-');
+// False when the browser refuses: no room left, or storage turned off.
+export function writeJson(storage, key, value) {
+  try {
+    storage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch (error) {
+    reportWriteError(error);
+    return false;
+  }
 }
 
 export function savePreset(storage, preset) {
   const presets = readJson(storage, STORAGE_KEYS.presets, []);
-  const merged = [preset, ...presets.filter((item) => item.id !== preset.id)];
-  // The cap bounds what the user accumulates. Seeded defaults are app content,
-  // not history: they are only removed when the user deletes one on purpose.
-  let userCount = 0;
-  const next = merged.filter((item) => {
-    if (isDefaultPreset(item)) return true;
-    userCount += 1;
-    return userCount <= USER_PRESET_LIMIT;
-  });
+  const next = [preset, ...presets.filter((item) => item.id !== preset.id)];
   writeJson(storage, STORAGE_KEYS.presets, next);
   return next;
 }
 
 export function saveSession(storage, session) {
   const sessions = readJson(storage, STORAGE_KEYS.sessions, []);
-  const next = [session, ...sessions].slice(0, 8);
+  const next = [session, ...sessions];
   writeJson(storage, STORAGE_KEYS.sessions, next);
   return next;
 }
@@ -92,8 +94,9 @@ function isOldSample(item) {
 }
 
 export function cleanStoredExamples(storage) {
-  const presets = readJson(storage, STORAGE_KEYS.presets, []).filter((preset) => !isOldSample(preset));
-  const sessions = readJson(storage, STORAGE_KEYS.sessions, []).filter((session) => !isOldSample(session));
+  const list = (key) => { const value = readJson(storage, key, []); return Array.isArray(value) ? value : []; };
+  const presets = list(STORAGE_KEYS.presets).filter((preset) => !isOldSample(preset));
+  const sessions = list(STORAGE_KEYS.sessions).filter((session) => !isOldSample(session));
 
   writeJson(storage, STORAGE_KEYS.presets, presets);
   writeJson(storage, STORAGE_KEYS.sessions, sessions);
@@ -115,4 +118,36 @@ export function cleanStoredExamplesOnce(storage) {
   const result = cleanStoredExamples(storage);
   writeJson(storage, STORAGE_KEYS.examplesCleaned, true);
   return result;
+}
+
+// What the app starts with. The clean version is written back, so that every later read is safe.
+export function openLibrary(storage, defaults) {
+  const stored = cleanStoredExamplesOnce(storage);
+  const presets = normalizeList(stored.presets, normalizePreset);
+  const sessions = normalizeList(stored.sessions, normalizeSession);
+  writeJson(storage, STORAGE_KEYS.presets, presets);
+  writeJson(storage, STORAGE_KEYS.sessions, sessions);
+  return { presets: seedDefaultPresets(storage, defaults), sessions };
+}
+
+// Adds exported data to what there is. Null, and nothing touched, when it holds nothing usable.
+export function mergeLibrary(storage, raw) {
+  let data = null;
+  try { data = JSON.parse(raw); } catch { return null; }
+  const presets = normalizeList(data?.presets, normalizePreset);
+  const sessions = normalizeList(data?.sessions, normalizeSession);
+  if (!presets.length && !sessions.length) return null;
+  const merge = (key, incoming) => {
+    const ids = new Set(incoming.map((item) => item.id));
+    const next = [...incoming, ...readJson(storage, key, []).filter((item) => !ids.has(item.id))];
+    if (key === STORAGE_KEYS.sessions) next.sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
+    writeJson(storage, key, next);
+    return next;
+  };
+  return {
+    presets: merge(STORAGE_KEYS.presets, presets),
+    sessions: merge(STORAGE_KEYS.sessions, sessions),
+    addedPresets: presets.length,
+    addedSessions: sessions.length,
+  };
 }

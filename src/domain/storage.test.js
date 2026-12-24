@@ -4,6 +4,9 @@ import {
   cleanStoredExamplesOnce,
   deletePreset,
   deleteSession,
+  mergeLibrary,
+  onWriteError,
+  openLibrary,
   readJson,
   savePreset,
   saveSession,
@@ -75,26 +78,58 @@ describe('storage domain', () => {
     });
   });
 
-  test('savePreset prepends, deduplicates by id, and caps at 12', () => {
+  test('keeps every preset and session: saving one never removes another', () => {
     const storage = memoryStorage();
-    const existing = Array.from({ length: 12 }, (_, i) => ({ id: `p${i}`, name: `Preset ${i}` }));
-    existing.forEach((p) => savePreset(storage, p));
+    for (let i = 0; i < 40; i += 1) {
+      savePreset(storage, { id: `p${i}` });
+      saveSession(storage, { id: `s${i}` });
+    }
+    const presets = savePreset(storage, { id: 'p0', name: 'edited' });
 
-    const updated = savePreset(storage, { id: 'p0', name: 'Preset 0 editado' });
-
-    expect(updated[0]).toMatchObject({ id: 'p0', name: 'Preset 0 editado' });
-    expect(updated.length).toBe(12);
-    expect(updated.filter((p) => p.id === 'p0').length).toBe(1);
+    expect(presets).toHaveLength(40);
+    expect(presets[0]).toEqual({ id: 'p0', name: 'edited' });
+    expect(readJson(storage, STORAGE_KEYS.sessions, []).map((s) => s.id)).toEqual(Array.from({ length: 40 }, (_, i) => `s${39 - i}`));
   });
 
-  test('saveSession prepends and caps at 8', () => {
-    const storage = memoryStorage();
-    Array.from({ length: 8 }, (_, i) => saveSession(storage, { id: `s${i}`, name: `Sesion ${i}` }));
+  test('a refused write is reported and does not throw', () => {
+    const storage = { getItem: () => null, setItem: () => { throw new Error('full'); } };
+    const seen = [];
+    onWriteError((error) => seen.push(error.message));
+    expect(writeJson(storage, 'x', 1)).toBe(false);
+    onWriteError(() => {});
+    expect(seen).toEqual(['full']);
+  });
 
-    const next = saveSession(storage, { id: 'new', name: 'Nueva sesion' });
+  const cue = { id: 'c', name: 'C', sound: 'bells/gong-deep.mp3', time: 0, duration: 30 };
+  const preset = (id, name = id) => ({ id, name, durationSeconds: 120, cues: [cue] });
 
-    expect(next[0]).toMatchObject({ id: 'new' });
-    expect(next.length).toBe(8);
+  test('openLibrary survives damaged storage and leaves it clean', () => {
+    const storage = memoryStorage({
+      'sadhana.presets': JSON.stringify([null, 3, { id: 'x' }, { id: 'y', cues: [null, { sound: 'nope.mp3' }] }, preset('good')]),
+      'sadhana.sessions': JSON.stringify([null, { id: 's', durationSeconds: 'x' }]),
+    });
+    const { presets, sessions } = openLibrary(storage, [preset('default-a')]);
+
+    expect(presets.map((p) => p.id)).toEqual(['good']);
+    expect(sessions).toHaveLength(1);
+    expect(readJson(storage, STORAGE_KEYS.presets, null)).toEqual(presets);
+
+    const broken = memoryStorage({ 'sadhana.presets': '{"a":1}', 'sadhana.sessions': '7' });
+    expect(openLibrary(broken, [preset('default-a')]).presets.map((p) => p.id)).toEqual(['default-a']);
+  });
+
+  test('mergeLibrary adds, replaces only the same id, and refuses what it cannot read', () => {
+    const storage = memoryStorage({ 'sadhana.presets': JSON.stringify([preset('a', 'mine'), preset('b')]) });
+    for (const bad of ['', '{', 'null', '[]', '{"presets":[null]}', '{"presets":"x"}']) expect(mergeLibrary(storage, bad)).toBeNull();
+    expect(readJson(storage, STORAGE_KEYS.presets, [])).toHaveLength(2);
+
+    const result = mergeLibrary(storage, JSON.stringify({
+      presets: [preset('a', 'theirs'), preset('c')],
+      sessions: [{ id: 'old', createdAt: '2026-01-01T00:00:00Z' }, { id: 'new', createdAt: '2026-02-01T00:00:00Z' }],
+    }));
+    expect(result.presets.map((p) => p.name)).toEqual(['theirs', 'c', 'b']);
+    expect(result.sessions.map((s) => s.id)).toEqual(['new', 'old']);
+    expect([result.addedPresets, result.addedSessions]).toEqual([2, 2]);
   });
 
   test('cleanStoredExamples preserves presets with default cue names', () => {

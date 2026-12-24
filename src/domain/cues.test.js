@@ -6,38 +6,13 @@ import {
   createCue,
   duplicateCue,
   formatClockTime,
-  getActiveInstruction,
-  resolveInstruction,
+  getActiveInstructionCue,
+  getLastStartedCue,
   getCueById,
   removeCue,
   sortCuesByTime,
   updateCue,
 } from './cues.js';
-
-describe('resolveInstruction', () => {
-  // t stub mirroring the real one: known keys translate, unknown keys echo back.
-  const t = (key) => (key === 'cueInstructions.yn-start' ? 'Lie down. Eyes closed' : key);
-
-  test('translates a default-preset cue by its cueInstructions key', () => {
-    const cue = { id: 'yn-start', instruction: 'Acuestate. Ojos cerrados' };
-    expect(resolveInstruction(cue, t)).toBe('Lie down. Eyes closed');
-  });
-
-  test('keeps a user-authored instruction verbatim when the key echoes back', () => {
-    const cue = { id: 'cue-9f3a', instruction: 'Respira por la nariz' };
-    expect(resolveInstruction(cue, t)).toBe('Respira por la nariz');
-  });
-
-  test('returns an empty string for a cue with no instruction', () => {
-    expect(resolveInstruction({ id: 'yn-start', instruction: '' }, t)).toBe('');
-    expect(resolveInstruction({ id: 'yn-start' }, t)).toBe('');
-  });
-
-  test('returns an empty string when there is no cue at all', () => {
-    expect(resolveInstruction(null, t)).toBe('');
-  });
-});
-
 
 describe('cues domain', () => {
   test('formats seconds as m:ss labels', () => {
@@ -134,44 +109,33 @@ describe('cues domain', () => {
     expect(getCueById(cues, 'rain')).not.toHaveProperty('instruction', 'Exhala');
   });
 
-  describe('getActiveInstruction', () => {
-    // Echo stub: no key resolves, so every instruction falls back to its literal.
-    const echo = (key) => key;
+  describe('getActiveInstructionCue', () => {
     const cues = [
       { id: 'a', time: 0, instruction: 'Respira', instructionDuration: 10 },
       { id: 'b', time: 30, instruction: 'Relaja', instructionDuration: 5 },
       { id: 'c', time: 60, instruction: '', instructionDuration: 5 },
     ];
+    const at = (seconds, list = cues) => getActiveInstructionCue(list, seconds)?.id;
 
-    test('returns the instruction whose window covers the elapsed time', () => {
-      expect(getActiveInstruction(cues, 3, echo)).toBe('Respira');
-      expect(getActiveInstruction(cues, 31, echo)).toBe('Relaja');
-    });
-
-    test('returns empty string outside any window', () => {
-      expect(getActiveInstruction(cues, 20, echo)).toBe('');
-      expect(getActiveInstruction(cues, 100, echo)).toBe('');
-    });
-
-    test('window is half-open: end second is no longer active', () => {
-      expect(getActiveInstruction(cues, 10, echo)).toBe('');
+    test('is the cue whose window covers the instant, half-open', () => {
+      expect([at(3), at(31), at(20), at(100), at(10)]).toEqual(['a', 'b', undefined, undefined, undefined]);
     });
 
     test('ignores cues with empty instruction', () => {
-      expect(getActiveInstruction(cues, 62, echo)).toBe('');
+      expect(at(62)).toBeUndefined();
     });
 
-    test('on overlap returns the cue with the greatest time', () => {
-      const overlapping = [
+    test('on overlap the last one to start wins', () => {
+      expect(at(40, [
         { id: 'a', time: 0, instruction: 'Primera', instructionDuration: 60 },
         { id: 'b', time: 30, instruction: 'Segunda', instructionDuration: 60 },
-      ];
-      expect(getActiveInstruction(overlapping, 40, echo)).toBe('Segunda');
+      ])).toBe('b');
     });
+  });
 
-    test('translates the active instruction when its key resolves', () => {
-      const t = (key) => (key === 'cueInstructions.a' ? 'Breathe' : key);
-      expect(getActiveInstruction(cues, 3, t)).toBe('Breathe');
-    });
+  test('getLastStartedCue ignores the order of the list and what has not started', () => {
+    const cues = [{ id: 'late', time: 90 }, { id: 'first', time: 0 }, { id: 'second', time: 30 }];
+    expect([0, 29, 30, 89, 90].map((s) => getLastStartedCue(cues, s).id)).toEqual(['first', 'first', 'second', 'second', 'late']);
+    expect(getLastStartedCue([{ id: 'x', time: 5 }], 4)).toBeNull();
   });
 });

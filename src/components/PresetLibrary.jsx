@@ -1,9 +1,5 @@
-import { presetDurationSeconds, resolvePresetName } from '../domain/presets.js';
+import { presetName } from '../domain/content.js';
 import { useT } from '../i18n/useT.js';
-
-function presetMinutes(preset) {
-  return Math.round(presetDurationSeconds(preset) / 60);
-}
 
 export function PresetLibrary({ presets, onLoadPreset, onDeletePreset }) {
   const t = useT();
@@ -18,12 +14,12 @@ export function PresetLibrary({ presets, onLoadPreset, onDeletePreset }) {
       ) : (
         <div className="preset-list">
           {presets.map((preset) => {
-            const name = resolvePresetName(preset, t);
+            const name = presetName(preset, t);
             return (
               <article key={preset.id} className="preset-card">
                 <div>
                   <h3>{name}</h3>
-                  <p>{t('library.cueCount', { n: preset.cues?.length ?? 0 })} · {t('library.durationMin', { min: presetMinutes(preset) })}</p>
+                  <p>{t('library.cueCount', { n: preset.cues.length })} · {t('library.durationMin', { min: Math.round(preset.durationSeconds / 60) })}</p>
                 </div>
                 <button type="button" title={t('library.loadTitle', { name })} onClick={() => onLoadPreset(preset)}>{t('library.load')}</button>
                 <button type="button" title={t('library.deleteTitle', { name })} onClick={() => onDeletePreset(preset.id)}>{t('library.delete')}</button>

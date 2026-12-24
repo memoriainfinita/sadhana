@@ -38,6 +38,9 @@ React 19 + Vite 6, pnpm.
 pnpm dev     # development server
 pnpm build   # production build
 pnpm test    # tests (vitest)
+
+# the production build in a browser, after pnpm build. Firefox; BROWSER=chrome for Chrome
+PLAYWRIGHT=file:///path/to/playwright/index.mjs node --test tests/browser.mjs
 ```
 
 The guide's screenshots come from `scripts/screenshots.mjs` (see its header), against `vite preview`.
@@ -45,14 +48,15 @@ The guide's screenshots come from `scripts/screenshots.mjs` (see its header), ag
 ## Features
 
 - Twelve guided sessions seeded on first run, from a five-minute breathing reset to a fifty-minute focus block: crossfading ambient beds, layered singing bowls, and a body scan carrying a facilitator script in its cue notes.
-- Audio scheduling with fade in/out and master volume.
-- Persistent presets and sessions, exportable/importable.
-- Homegrown i18n: 16 languages registered (es/en complete, Pali a partial easter egg). Preset names and cue instructions are localized too; anything you write yourself is left untouched.
+- Ambient beds that repeat without a gap for as long as the cue lasts, fades, master volume. Pausing, skipping and muting apply to what is sounding.
+- The screen stays on during a session, where the browser allows it.
+- Presets, history, settings and the session you are editing are kept in the browser. Presets and history can be exported and imported.
+- Homegrown i18n: Spanish and English, plus Pali as a partial easter egg. The texts of the presets are localized too; anything you write yourself is left untouched.
 - Accessibility: keyboard operation, visible focus, WCAG 1.4.11.
 
 ## License
 
-GPL-3.0. See `LICENSE`.
+GPL-3.0. See `LICENSE`. It covers the code. The 52 sounds in `public/audio` are royalty-free recordings and are not covered by it.
 
 ## Credits
 

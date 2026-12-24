@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useT } from '../i18n/useT.js';
 import { useLang } from '../i18n/LanguageContext.jsx';
 import { LANGUAGES } from '../i18n/index.js';
@@ -11,6 +11,29 @@ const ACCENT_PRESETS = [
   { key: 'rose', value: '#e07070' },
   { key: 'lilac', value: '#9b8bc8' },
 ];
+
+function ImportBox({ onImport }) {
+  const t = useT();
+  const [text, setText] = useState('');
+  return (
+    <>
+      <textarea
+        value={text}
+        aria-label={t('settings.importPlaceholder')}
+        placeholder={t('settings.importPlaceholder')}
+        onChange={(event) => setText(event.target.value)}
+      />
+      <button
+        type="button"
+        title={t('settings.importTitle')}
+        disabled={!text.trim()}
+        onClick={() => { if (onImport(text)) setText(''); }}
+      >
+        {t('settings.import')}
+      </button>
+    </>
+  );
+}
 
 export function GlobalPanel({
   activePanel,
@@ -132,12 +155,7 @@ export function GlobalPanel({
             </select>
           </label>
           <button type="button" title={t('settings.exportTitle')} onClick={onExportData}>{t('settings.export')}</button>
-          <textarea
-            placeholder={t('settings.importPlaceholder')}
-            onBlur={(event) => {
-              if (event.target.value.trim()) onImportData(event.target.value);
-            }}
-          />
+          <ImportBox onImport={onImportData} />
         </>
       )}
     </aside>

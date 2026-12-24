@@ -1,5 +1,7 @@
 import { Copy, Play, Square, Trash2 } from 'lucide-react';
 import { SOUND_OPTION_GROUPS, formatClockTime } from '../domain/cues.js';
+import { cueInstruction, cueName, cueNotes } from '../domain/content.js';
+import { cueLoops } from '../domain/mix.js';
 import { useT } from '../i18n/useT.js';
 
 export function CueInspector({ cue, durationSeconds = 1440, onChange, onPreview, onStopPreview, onDuplicate, onDelete }) {
@@ -18,7 +20,7 @@ export function CueInspector({ cue, durationSeconds = 1440, onChange, onPreview,
 
       <label>
         {t('inspector.name')}
-        <input value={cue.name} onChange={(event) => onChange({ name: event.target.value })} />
+        <input value={cueName(cue, t)} onChange={(event) => onChange({ name: event.target.value })} />
       </label>
 
       <label>
@@ -40,16 +42,21 @@ export function CueInspector({ cue, durationSeconds = 1440, onChange, onPreview,
           <button type="button" aria-label={t('inspector.preview')} title={t('inspector.previewTitle')} onClick={() => onPreview(cue)}>
             <Play size={18} />
           </button>
-          <button type="button" aria-label={t('inspector.stopPreview')} title={t('inspector.stopPreviewTitle')} onClick={() => onStopPreview(cue)}>
+          <button type="button" aria-label={t('inspector.stopPreview')} title={t('inspector.stopPreviewTitle')} onClick={onStopPreview}>
             <Square size={16} fill="currentColor" />
           </button>
         </div>
       </label>
 
+      <label className="check-row" title={t('inspector.loopTitle')}>
+        <input type="checkbox" checked={cueLoops(cue)} onChange={(event) => onChange({ loop: event.target.checked })} />
+        {t('inspector.loop')}
+      </label>
+
       <label>
         {t('inspector.instruction')}
         <input
-          value={cue.instruction ?? ''}
+          value={cueInstruction(cue, t)}
           onChange={(event) => onChange({ instruction: event.target.value })}
           placeholder={t('inspector.instructionPlaceholder')}
         />
@@ -125,7 +132,7 @@ export function CueInspector({ cue, durationSeconds = 1440, onChange, onPreview,
 
       <label>
         {t('inspector.notes')}
-        <textarea value={cue.notes} onChange={(event) => onChange({ notes: event.target.value })} placeholder={t('inspector.notesPlaceholder')} />
+        <textarea value={cueNotes(cue, t)} onChange={(event) => onChange({ notes: event.target.value })} placeholder={t('inspector.notesPlaceholder')} />
       </label>
 
     </aside>

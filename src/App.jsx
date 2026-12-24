@@ -7,92 +7,138 @@ import { RecentSessions } from './components/RecentSessions.jsx';
 import { Timeline } from './components/Timeline.jsx';
 import { PlaybackBar } from './components/PlaybackBar.jsx';
 import { TimerPanel } from './components/TimerPanel.jsx';
-import { AudioRegistry } from './domain/audio.js';
+import { cueInstruction, cueName, localizeCue, presetName } from './domain/content.js';
 import {
   DEFAULT_CUES,
   clampCueTime,
   createCue,
   duplicateCue,
-  getActiveInstruction,
-  resolveInstruction,
+  getActiveInstructionCue,
   getCueById,
+  getLastStartedCue,
   removeCue,
   updateCue,
 } from './domain/cues.js';
-import { createCueSchedulerState, getDueCues, resetCueScheduler } from './domain/scheduler.js';
-import { createSessionState, sessionReducer, sessionDisplay } from './domain/session.js';
+import { normalizeCues, normalizeDuration, normalizeSettings } from './domain/normalize.js';
+import { CuePlayer } from './domain/player.js';
+import { createSessionState, elapsedAt, sessionReducer, sessionDisplay } from './domain/session.js';
 import {
   STORAGE_KEYS,
-  cleanStoredExamplesOnce,
   deletePreset,
   deleteSession,
+  mergeLibrary,
+  onWriteError,
+  openLibrary,
   readJson,
   savePreset,
   saveSession,
-  seedDefaultPresets,
   writeJson,
 } from './domain/storage.js';
-import { DEFAULT_PRESETS, presetDurationSeconds, resolvePresetName } from './domain/presets.js';
+import { startTicker } from './domain/ticker.js';
+import { DEFAULT_PRESETS } from './domain/presets.js';
 import { useT } from './i18n/useT.js';
+import { useWakeLock } from './useWakeLock.js';
 
 const SESSION_DURATION_SECONDS = 24 * 60;
+const CUE_NAME_SECONDS = 3;
+const UNDO_LIMIT = 50;
+
+// The session being edited, saved or not, so that closing the page does not lose it.
+function readDraft() {
+  const draft = readJson(window.localStorage, STORAGE_KEYS.draft, null) ?? {};
+  const durationSeconds = normalizeDuration(draft.durationSeconds, SESSION_DURATION_SECONDS);
+  const cues = normalizeCues(draft.cues, durationSeconds);
+  if (!cues.length) return { cues: DEFAULT_CUES, durationSeconds: SESSION_DURATION_SECONDS, preset: null };
+  const { id, name } = draft.preset ?? {};
+  return { cues, durationSeconds, preset: typeof name === 'string' ? { id: typeof id === 'string' ? id : null, name } : null };
+}
 
 export function App() {
   const t = useT();
+  const [draft] = useState(readDraft);
+  const [library] = useState(() => openLibrary(window.localStorage, DEFAULT_PRESETS));
   const [activeMode, setActiveMode] = useState('practice');
   const [activePanel, setActivePanel] = useState(null);
-  const [theme, setTheme] = useState('dim');
-  const [cues, setCues] = useState(DEFAULT_CUES);
-  const [selectedCueId, setSelectedCueId] = useState('forest');
-  const [initialStorage] = useState(() => cleanStoredExamplesOnce(window.localStorage));
-  const [presets, setPresets] = useState(() => seedDefaultPresets(window.localStorage, DEFAULT_PRESETS));
-  const [sessions, setSessions] = useState(() => initialStorage.sessions);
-  const [loadedPreset, setLoadedPreset] = useState(null);
+  const [settings, setSettings] = useState(() => normalizeSettings(readJson(window.localStorage, STORAGE_KEYS.settings, {})));
+  const { theme, accentColor, masterVolume, muted } = settings;
+  const [cues, setCues] = useState(draft.cues);
+  const [selectedCueId, setSelectedCueId] = useState(draft.cues[0].id);
+  const [presets, setPresets] = useState(library.presets);
+  const [sessions, setSessions] = useState(library.sessions);
+  const [loadedPreset, setLoadedPreset] = useState(draft.preset);
   const [notice, setNotice] = useState('');
-  const [masterVolume, setMasterVolume] = useState(80);
-  const [muted, setMuted] = useState(false);
-  const [accentColor, setAccentColor] = useState('#f6a133');
   const [zenMode, setZenMode] = useState(false);
   const [cuesVisible, setCuesVisible] = useState(true);
-  const [playingCueId, setPlayingCueId] = useState(null);
-  const [playingCueName, setPlayingCueName] = useState(null);
-  const [playingInstruction, setPlayingInstruction] = useState(null);
   const [showSoundNames, setShowSoundNames] = useState(
-    () => readJson(window.localStorage, STORAGE_KEYS.showSoundNames, true)
+    () => readJson(window.localStorage, STORAGE_KEYS.showSoundNames, true) !== false
   );
   const [session, dispatchSession] = useReducer(
     sessionReducer,
-    createSessionState({ durationSeconds: SESSION_DURATION_SECONDS })
+    createSessionState({ durationSeconds: draft.durationSeconds })
   );
-  const audioRegistry = useRef(new AudioRegistry());
+  const [player] = useState(() => new CuePlayer());
   const cueHistory = useRef([]);
-  const schedulerState = useRef(createCueSchedulerState());
-  const shortcutsRef = useRef({});
+  const lastEdit = useRef({ key: null, at: 0 });
   const lastPanelTrigger = useRef(null);
-  // t is a fresh closure on every language change; the cue-scheduling effect
-  // reads it through a ref so switching language never reschedules audio.
-  const tRef = useRef(t);
-  tRef.current = t;
+  // What the clock and the keyboard need at any moment, always from the last render.
+  const latest = useRef({});
 
   const selectedCue = useMemo(() => getCueById(cues, selectedCueId), [cues, selectedCueId]);
+  const running = session.status === 'running';
+
+  useWakeLock(running);
 
   useEffect(() => {
-    if (session.status !== 'running') return undefined;
-    const id = window.setInterval(() => {
-      dispatchSession({ type: 'tick', now: Date.now() });
-    }, 250);
-    return () => window.clearInterval(id);
-  }, [session.status]);
+    player.onError = (reason, sound) => latest.current.notify(
+      reason === 'blocked' ? 'notices.soundBlocked' : 'notices.soundMissing', { sound: sound.split('/').pop() }
+    );
+    onWriteError(() => latest.current.notify('notices.storageFull'));
+    return () => { player.stop(); player.stopPreview(); };
+  }, [player]);
+
+  useEffect(() => {
+    if (session.status === 'paused') player.pause();
+    if (session.status === 'idle' || session.status === 'complete') player.stop();
+    if (!running) return undefined;
+    let beats = 0;
+    const beat = () => {
+      const { cues: currentCues, session: current } = latest.current;
+      if (current.status !== 'running') return;
+      const now = Date.now();
+      const elapsed = elapsedAt(current, now);
+      if (elapsed < current.durationSeconds) player.update(currentCues, elapsed);
+      beats += 1;
+      if (beats % 5 === 0) dispatchSession({ type: 'tick', now });
+    };
+    beat();
+    return startTicker(beat, 50);
+  }, [player, running, session.status]);
 
   useEffect(() => {
     if (!notice) return undefined;
-    const id = window.setTimeout(() => setNotice(''), 2600);
+    const id = window.setTimeout(() => setNotice(''), 4000);
     return () => window.clearTimeout(id);
   }, [notice]);
 
   useEffect(() => {
-    audioRegistry.current.applyMasterVolume(masterVolume / 100, muted);
-  }, [masterVolume, muted]);
+    player.setOutput(masterVolume / 100, muted);
+  }, [player, masterVolume, muted]);
+
+  useEffect(() => {
+    writeJson(window.localStorage, STORAGE_KEYS.settings, settings);
+  }, [settings]);
+
+  useEffect(() => {
+    const save = () => writeJson(window.localStorage, STORAGE_KEYS.draft, {
+      cues, durationSeconds: session.durationSeconds, preset: loadedPreset,
+    });
+    const id = window.setTimeout(save, 300);
+    window.addEventListener('pagehide', save);
+    return () => {
+      window.clearTimeout(id);
+      window.removeEventListener('pagehide', save);
+    };
+  }, [cues, session.durationSeconds, loadedPreset]);
 
   useEffect(() => {
     // When any panel closes, return focus to the button that opened it.
@@ -112,55 +158,13 @@ export function App() {
   }, [accentColor]);
 
   useEffect(() => {
-    if (session.status !== 'running') return;
-    const result = getDueCues(cues, schedulerState.current, session.elapsedSeconds);
-    schedulerState.current = result.state;
-    result.due.forEach((cue) => {
-      audioRegistry.current.stopCue(cue.id);
-      const audio = audioRegistry.current.playCue(cue, {
-        volumeScale: masterVolume / 100,
-        muted,
-      });
-      if (audio && cue.duration > 0) {
-        const captured = audio;
-        window.setTimeout(
-          () => audioRegistry.current.stopInstance(cue.id, captured),
-          cue.duration * 1000
-        );
-      }
-      setPlayingCueId(cue.id);
-
-      const instruction = resolveInstruction(cue, tRef.current);
-      const instructionDuration = cue.instructionDuration ?? 5;
-      if (instruction) {
-        setPlayingInstruction(instruction);
-        window.setTimeout(() => setPlayingInstruction(null), instructionDuration * 1000);
-      }
-
-      setPlayingCueName(cue.name);
-      window.setTimeout(() => setPlayingCueName(null), 3000);
-    });
-  }, [cues, masterVolume, muted, session.elapsedSeconds, session.status]);
-
-  useEffect(() => {
-    if (session.status !== 'complete') return;
-    persistSession(session.durationSeconds);
-    audioRegistry.current.stopAll();
-    schedulerState.current = resetCueScheduler();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session.status, session.durationSeconds, selectedCue]);
-
-  useEffect(() => {
-    if (session.status === 'idle' || session.status === 'complete') return;
-    dispatchSession({ type: 'stop' });
-    audioRegistry.current.stopAll();
-    schedulerState.current = resetCueScheduler();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeMode]);
+    // Only the moment it completes: editing afterwards must not save it again.
+    if (session.status === 'complete') latest.current.persistSession(session.durationSeconds);
+  }, [session.status]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     function handleKey(event) {
-      const { session, activeMode, zenMode, activePanel, timerPanelProps, handleNudge, setActiveMode, setZenMode, setActivePanel } = shortcutsRef.current;
+      const { session, activeMode, zenMode, activePanel, timerPanelProps, handleNudge } = latest.current;
 
       // Escape closes an open panel from anywhere, including form controls inside it.
       if (event.key === 'Escape') {
@@ -169,8 +173,10 @@ export function App() {
         return;
       }
 
-      const tag = event.target.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.target.matches?.('input, textarea, select')) return;
+      // A focused control keeps the keys that press it.
+      if ((event.key === ' ' || event.key === 'Enter') && event.target.closest?.('button, a, [role="button"]')) return;
 
       const inPractice = activeMode === 'practice';
 
@@ -178,9 +184,10 @@ export function App() {
         case ' ':
           if (activeMode !== 'practice' && activeMode !== 'design') return;
           event.preventDefault();
-          if (session.status === 'idle' || session.status === 'complete') timerPanelProps.onStart();
-          else if (session.status === 'running') timerPanelProps.onPause();
+          if (event.repeat) return;
+          if (session.status === 'running') timerPanelProps.onPause();
           else if (session.status === 'paused') timerPanelProps.onResume();
+          else timerPanelProps.onStart();
           break;
         case 'ArrowLeft':
           if (!inPractice) return;
@@ -210,15 +217,33 @@ export function App() {
           break;
       }
     }
+    // A button used with the pointer gives the focus back, so the space bar goes on playing and
+    // pausing. Reached with Tab, it keeps it.
+    function releaseFocus(event) {
+      const button = event.detail > 0 && event.target.closest?.('button');
+      if (button && button === document.activeElement) button.blur();
+    }
     window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
+    document.addEventListener('click', releaseFocus, true);
+    return () => {
+      window.removeEventListener('keydown', handleKey);
+      document.removeEventListener('click', releaseFocus, true);
+    };
   }, []);
 
-  function setCuesWithHistory(updater) {
-    setCues((current) => {
-      cueHistory.current = [current, ...cueHistory.current].slice(0, 20);
-      return typeof updater === 'function' ? updater(current) : updater;
-    });
+  function changeSettings(updates) {
+    setSettings((current) => ({ ...current, ...updates }));
+  }
+
+  // One undo step per change. Edits with the same key, one right after another, are the same change:
+  // a whole drag, or a name as it is typed.
+  function setCuesWithHistory(next, editKey = null) {
+    const now = Date.now();
+    const same = editKey !== null && lastEdit.current.key === editKey
+      && (editKey.startsWith('drag:') || now - lastEdit.current.at < 1000);
+    lastEdit.current = { key: editKey, at: now };
+    if (!same) cueHistory.current = [cues, ...cueHistory.current].slice(0, UNDO_LIMIT);
+    setCues(next);
   }
 
   function updateSelectedCue(updates) {
@@ -226,13 +251,16 @@ export function App() {
     if (typeof updates.time === 'number') {
       normalizedUpdates.time = clampCueTime(updates.time, session.durationSeconds);
     }
-    setCuesWithHistory((current) => updateCue(current, selectedCueId, normalizedUpdates));
+    setCuesWithHistory(
+      updateCue(cues, selectedCueId, normalizedUpdates),
+      `edit:${selectedCueId}:${Object.keys(updates).join()}`
+    );
   }
 
   function persistSession(seconds) {
     const next = saveSession(window.localStorage, {
       id: crypto.randomUUID(),
-      cueName: selectedCue?.name ?? null,   // raw, for the title
+      cueName: selectedCue ? cueName(selectedCue, t) : null,
       durationSeconds: seconds,             // raw number
       createdAt: new Date().toISOString(),  // raw timestamp
       color: selectedCue?.color ?? '#f6a133',
@@ -241,42 +269,47 @@ export function App() {
     setNotice(t('notices.sessionSaved'));
   }
 
-  function handleSavePreset(name) {
+  function handleSavePreset() {
     const id = loadedPreset?.id ?? crypto.randomUUID();
-    const presetName = name ?? loadedPreset?.name ?? 'Preset Sadhana';
+    const name = loadedPreset?.name.trim() || 'Preset Sadhana';
     const next = savePreset(window.localStorage, {
       id,
-      name: presetName,
+      name,
       createdAt: new Date().toISOString(),
       durationSeconds: session.durationSeconds,
       cues,
     });
     setPresets(next);
-    setLoadedPreset({ id, name: presetName });
+    setLoadedPreset({ id, name });
     setNotice(t('notices.presetSaved'));
   }
 
   function handleNudge(seconds) {
     if (session.status === 'idle') return;
-    dispatchSession({ type: 'nudge', seconds });
+    dispatchSession({ type: 'nudge', seconds, now: Date.now() });
   }
 
   function handleAddCue() {
-    const cue = createCue({ atTime: session.elapsedSeconds, durationSeconds: session.durationSeconds });
-    setCuesWithHistory((current) => [...current, cue]);
+    const cue = createCue({ atTime: session.elapsedSeconds, durationSeconds: session.durationSeconds, name: t('cueDefaults.name') });
+    setCuesWithHistory([...cues, cue]);
     setSelectedCueId(cue.id);
     setNotice(t('notices.cueAdded'));
   }
 
   function handleDuplicateCue() {
     if (!selectedCue) return;
-    const cue = duplicateCue(selectedCue, { durationSeconds: session.durationSeconds });
-    setCuesWithHistory((current) => [...current, cue]);
+    const source = localizeCue(selectedCue, t);
+    const cue = duplicateCue(source, { durationSeconds: session.durationSeconds, name: t('cueDefaults.copy', { name: source.name }) });
+    setCuesWithHistory([...cues, cue]);
     setSelectedCueId(cue.id);
     setNotice(t('notices.cueDuplicated'));
   }
 
   function handleDeleteCue() {
+    if (cues.length <= 1) {
+      setNotice(t('notices.lastCue'));
+      return;
+    }
     const result = removeCue(cues, selectedCueId);
     setCuesWithHistory(result.cues);
     setSelectedCueId(result.selectedCueId);
@@ -287,6 +320,7 @@ export function App() {
     const [previous, ...rest] = cueHistory.current;
     if (!previous) return;
     cueHistory.current = rest;
+    lastEdit.current = { key: null, at: 0 };
     setCues(previous);
     if (!getCueById(previous, selectedCueId)) {
       setSelectedCueId(previous[0]?.id ?? null);
@@ -294,20 +328,28 @@ export function App() {
     setNotice(t('notices.changeUndone'));
   }
 
+  // Ends the session on screen. A minute or more counts as practice and goes to the history.
+  function stopSession() {
+    if ((running || session.status === 'paused') && session.elapsedSeconds >= 60) {
+      persistSession(session.elapsedSeconds);
+    }
+    dispatchSession({ type: 'stop' });
+  }
+
   function handleLoadPreset(preset) {
-    if (!preset.cues?.length) return;
-    const durationSeconds = presetDurationSeconds(preset);
+    stopSession();
     setCuesWithHistory(preset.cues);
     setSelectedCueId(preset.cues[0].id);
     setLoadedPreset({ id: preset.id, name: preset.name });
-    dispatchSession({ type: 'stop' });
-    dispatchSession({ type: 'setDuration', durationSeconds });
+    dispatchSession({ type: 'setDuration', durationSeconds: preset.durationSeconds });
     setActiveMode('practice');
-    setNotice(t('notices.presetLoaded', { name: resolvePresetName(preset, t) }));
+    setNotice(t('notices.presetLoaded', { name: presetName(preset, t) }));
   }
 
   function handleDeletePreset(presetId) {
     setPresets(deletePreset(window.localStorage, presetId));
+    // What is on screen stays, but saving it again makes a new preset.
+    if (loadedPreset?.id === presetId) setLoadedPreset({ id: null, name: loadedPreset.name });
     setNotice(t('notices.presetDeleted'));
   }
 
@@ -319,7 +361,7 @@ export function App() {
   function handleRepeatSession(item) {
     const seconds = item.durationSeconds ?? (parseInt(item.duration, 10) || 0) * 60;
     if (seconds > 0) {
-      dispatchSession({ type: 'stop' });
+      stopSession();
       dispatchSession({ type: 'setDuration', durationSeconds: seconds });
     }
     setActiveMode('practice');
@@ -328,30 +370,35 @@ export function App() {
   }
 
   function handleDurationChange(minutes) {
-    const durationSeconds = Math.max(1, Number(minutes) || 1) * 60;
-    dispatchSession({ type: 'setDuration', durationSeconds });
+    dispatchSession({ type: 'setDuration', durationSeconds: minutes * 60 });
     setNotice(t('notices.durationUpdated'));
   }
 
-  function handleExportData() {
+  async function handleExportData() {
     const payload = JSON.stringify({ presets, sessions }, null, 2);
-    navigator.clipboard?.writeText(payload);
-    setNotice(t('notices.dataCopied'));
+    try {
+      await navigator.clipboard.writeText(payload);
+      setNotice(t('notices.dataCopied'));
+    } catch {
+      // No permission for the clipboard: a file, so the data is never only apparently exported.
+      const url = URL.createObjectURL(new Blob([payload], { type: 'application/json' }));
+      Object.assign(document.createElement('a'), { href: url, download: 'sadhana.json' }).click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setNotice(t('notices.dataDownloaded'));
+    }
   }
 
+  // Adds to what there is. Only an item with the same id is replaced.
   function handleImportData(raw) {
-    try {
-      const parsed = JSON.parse(raw);
-      const nextPresets = Array.isArray(parsed.presets) ? parsed.presets : presets;
-      const nextSessions = Array.isArray(parsed.sessions) ? parsed.sessions : sessions;
-      writeJson(window.localStorage, STORAGE_KEYS.presets, nextPresets);
-      writeJson(window.localStorage, STORAGE_KEYS.sessions, nextSessions);
-      setPresets(nextPresets);
-      setSessions(nextSessions);
-      setNotice(t('notices.dataImported'));
-    } catch {
+    const result = mergeLibrary(window.localStorage, raw);
+    if (!result) {
       setNotice(t('notices.invalidJson'));
+      return false;
     }
+    setPresets(result.presets);
+    setSessions(result.sessions);
+    setNotice(t('notices.dataImported', { presets: result.addedPresets, sessions: result.addedSessions }));
+    return true;
   }
 
   function handleShowSoundNamesChange(value) {
@@ -365,56 +412,66 @@ export function App() {
   }
 
   function handleSeek(seconds) {
-    if (seconds < session.elapsedSeconds) {
-      const played = schedulerState.current.playedCueIds;
-      cues.forEach((cue) => {
-        if (cue.time > seconds) played.delete(cue.id);
-      });
-    }
-    dispatchSession({ type: 'nudge', seconds: seconds - session.elapsedSeconds });
+    dispatchSession({ type: 'nudge', seconds: seconds - session.elapsedSeconds, now: Date.now() });
   }
 
-  function handleMoveCue(cueId, time) {
-    const clampedTime = clampCueTime(time, session.durationSeconds);
-    setCuesWithHistory((current) => updateCue(current, cueId, { time: clampedTime }));
-  }
-
-  function handleResizeCue(cueId, newDuration) {
-    setCuesWithHistory((current) =>
-      current.map((cue) => {
-        if (cue.id !== cueId) return cue;
-        // Keep fades within the new duration so audio stays valid.
-        const fadeOut = Math.min(cue.fadeOut, newDuration);
-        const fadeIn = Math.min(cue.fadeIn, newDuration - fadeOut);
-        return { ...cue, duration: newDuration, fadeIn, fadeOut };
-      })
+  function handleMoveCue(cueId, time, drag) {
+    setCuesWithHistory(
+      updateCue(cues, cueId, { time: clampCueTime(time, session.durationSeconds) }),
+      drag ? `drag:${cueId}:${drag}` : `edit:${cueId}:time`
     );
   }
 
+  function handleResizeCue(cueId, newDuration) {
+    setCuesWithHistory(cues.map((cue) => {
+      if (cue.id !== cueId) return cue;
+      // Keep fades within the new duration so audio stays valid.
+      const fadeOut = Math.min(cue.fadeOut, newDuration);
+      const fadeIn = Math.min(cue.fadeIn, newDuration - fadeOut);
+      return { ...cue, duration: newDuration, fadeIn, fadeOut };
+    }));
+  }
+
   function handleFadeCue(cueId, updates) {
-    setCuesWithHistory((current) => updateCue(current, cueId, updates));
+    setCuesWithHistory(updateCue(cues, cueId, updates));
+  }
+
+  // The preview has its own clock and does not depend on the session.
+  const stopPreviewClock = useRef(null);
+  function handleStopPreview() {
+    stopPreviewClock.current?.();
+    stopPreviewClock.current = null;
+    player.stopPreview();
+  }
+  function handlePreview(cue) {
+    handleStopPreview();
+    player.startPreview(cue, performance.now());
+    const stop = startTicker(() => {
+      player.updatePreview(performance.now());
+      if (!player.previewing) stop();
+    }, 50);
+    stopPreviewClock.current = stop;
   }
 
   const timerPanelProps = {
     session,
-    onStart() {
-      schedulerState.current = resetCueScheduler();
-      dispatchSession({ type: 'start', now: Date.now() });
-    },
+    onStart() { dispatchSession({ type: 'start', now: Date.now() }); },
     onPause() { dispatchSession({ type: 'pause', now: Date.now() }); },
     onResume() { dispatchSession({ type: 'resume', now: Date.now() }); },
-    onStop() {
-      if (session.elapsedSeconds >= 60) {
-        persistSession(session.elapsedSeconds);
-      }
-      dispatchSession({ type: 'stop' });
-      audioRegistry.current.stopAll();
-      schedulerState.current = resetCueScheduler();
-    },
+    onStop: stopSession,
     onNudge: handleNudge,
   };
 
-  shortcutsRef.current = { session, activeMode, zenMode, activePanel, timerPanelProps, handleNudge, setActiveMode, setZenMode, setActivePanel };
+  const started = session.status !== 'idle';
+  const lastCue = started ? getLastStartedCue(cues, session.elapsedSeconds) : null;
+  const playingCueName = lastCue && running && session.elapsedSeconds - lastCue.time < CUE_NAME_SECONDS ? cueName(lastCue, t) : null;
+  const activeInstruction = cueInstruction(getActiveInstructionCue(cues, session.elapsedSeconds), t);
+  const playingInstruction = started && session.status !== 'complete' ? activeInstruction || null : null;
+
+  latest.current = {
+    session, cues, activeMode, zenMode, activePanel, timerPanelProps, handleNudge, persistSession,
+    notify: (key, vars) => setNotice(t(key, vars)),
+  };
 
   const timelinePanel = (
     <Timeline
@@ -439,11 +496,8 @@ export function App() {
       cue={selectedCue}
       durationSeconds={session.durationSeconds}
       onChange={updateSelectedCue}
-      onPreview={(cue) => audioRegistry.current.playCue(cue, {
-        volumeScale: masterVolume / 100,
-        muted,
-      })}
-      onStopPreview={(cue) => audioRegistry.current.stopCue(cue.id)}
+      onPreview={handlePreview}
+      onStopPreview={handleStopPreview}
       onDuplicate={handleDuplicateCue}
       onDelete={handleDeleteCue}
     />
@@ -460,7 +514,6 @@ export function App() {
   const recentSessions = (
     <RecentSessions
       sessions={sessions}
-      onViewAll={() => setActiveMode('remember')}
       onRepeatSession={handleRepeatSession}
       onDeleteSession={handleDeleteSession}
     />
@@ -478,14 +531,14 @@ export function App() {
         activePanel={activePanel}
         onClose={() => handlePanelChange(null)}
         theme={theme}
-        onThemeToggle={() => setTheme((current) => (current === 'dim' ? 'contrast' : 'dim'))}
+        onThemeToggle={() => changeSettings({ theme: theme === 'dim' ? 'contrast' : 'dim' })}
         accentColor={accentColor}
-        onAccentColorChange={setAccentColor}
+        onAccentColorChange={(value) => changeSettings({ accentColor: value })}
         masterVolume={masterVolume}
-        onMasterVolumeChange={setMasterVolume}
+        onMasterVolumeChange={(value) => changeSettings({ masterVolume: value })}
         muted={muted}
-        onMutedChange={setMuted}
-        onStopAudio={() => audioRegistry.current.stopAll()}
+        onMutedChange={(value) => changeSettings({ muted: value })}
+        onStopAudio={() => { handleStopPreview(); player.hush(); }}
         onExportData={handleExportData}
         onImportData={handleImportData}
         showSoundNames={showSoundNames}
@@ -513,12 +566,12 @@ export function App() {
               {...timerPanelProps}
               onZen={() => setZenMode(true)}
               announce={!zenMode}
-              presetName={loadedPreset?.name}
+              presetName={presetName(loadedPreset, t)}
               playingCueName={playingCueName}
               playingInstruction={playingInstruction}
               showSoundNames={showSoundNames}
               cues={cues}
-              playingCueId={playingCueId}
+              playingCueId={lastCue?.id}
               cuesVisible={cuesVisible}
               onToggleCues={() => setCuesVisible((v) => !v)}
               onEditCues={() => setActiveMode('design')}
@@ -533,7 +586,7 @@ export function App() {
                 className="preset-name-input"
                 type="text"
                 placeholder={t('presetBar.placeholder')}
-                value={loadedPreset?.name ?? ''}
+                value={presetName(loadedPreset, t)}
                 onChange={(e) => setLoadedPreset((p) => ({ id: p?.id ?? null, name: e.target.value }))}
                 aria-label={t('presetBar.nameAria')}
               />
@@ -541,14 +594,14 @@ export function App() {
                 type="button"
                 className="preset-name-save"
                 title={t('presetBar.saveTitle')}
-                onClick={() => handleSavePreset(loadedPreset?.name)}
+                onClick={handleSavePreset}
               >
                 {t('presetBar.save')}
               </button>
             </div>
             <PlaybackBar
               session={session}
-              instruction={getActiveInstruction(cues, session.elapsedSeconds, t)}
+              instruction={activeInstruction}
               onStart={timerPanelProps.onStart}
               onPause={timerPanelProps.onPause}
               onResume={timerPanelProps.onResume}

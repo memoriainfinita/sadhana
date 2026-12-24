@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState } from 'react';
-import { BASE_LANG, pickInitialLang, resolveDir } from './index.js';
+import { BASE_LANG, pickInitialLang } from './index.js';
 import { STORAGE_KEYS } from '../domain/storage.js';
 import es from './locales/es.js';
 import en from './locales/en.js';
@@ -18,7 +18,6 @@ export function LanguageProvider({ children }) {
   useEffect(() => {
     const root = document.documentElement;
     root.lang = lang;
-    root.dir = resolveDir(lang);
     document.title = translate(LOCALES, lang, BASE_LANG, 'app.title');
   }, [lang]);
 
