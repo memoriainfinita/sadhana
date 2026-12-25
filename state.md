@@ -1,13 +1,13 @@
 ---
 created: 2026-05-09
-last_updated: 2026-12-24
+last_updated: 2026-12-25
 ---
 
 # Sadhana State
 
 ## System
 
-- Estado: terminado y publicado. TODO del proyecto cerrado.
+- Estado: terminado y publicado. Quedan tres puntos menores en el TODO.
 - Project: Sadhana, app audiovisual/musical para sesiones guiadas con audio, cues y memoria de practica.
 - Stack: React + Vite, pnpm, Git en rama `master`
 - Repo remoto: https://github.com/memoriainfinita/sadhana (publico, default branch `master`, desde 2026-06-26)
@@ -116,3 +116,6 @@ last_updated: 2026-12-24
 - [x] Ortografia del espanol corregida 2026-08-29 (commit `48e4292`), con test guarda para que no vuelva.
 - [x] Redeploy de `gh-pages` con la correccion ortografica (`48e4292`), 2026-08-29. Verificado en vivo: el bundle sirve Disenar/Configuracion/Anadir/Ultimas sesiones/Bano de cuencos/Bhavana con sus acentos y macrones.
 - [x] Versionado resuelto 2026-08-29: `0.2.0` en `package.json`, tag anotado `v0.2.0` y primera release en GitHub.
+- [ ] Decidir si se quita el preset `Relajación profunda`: casi un subconjunto de `Yoga Nidra` (30 min, océano, misma campana de inicio y mismo despertar). Parecidos leves: `Pranayama 4-7-8` y `Reset de 5 minutos`; `Bajo las estrellas` no enseña nada que no enseñen `Bosque nocturno` y `Tormenta que pasa`. `Escaneo corporal` se mantiene: es el único con notas de facilitador.
+- [ ] 14 audios que ningún preset usa (se pueden elegir en la app). `ambient/`: beach-walk, cicadas-buzzing, cicadas-evening, forest-rain-birds, forest-windy-night, frog-pond, lake-waves, ocean-waves, owl-multiple, owl-near, rain-thunder. `fx/`: chimes-wooden, clock-ticking, wind-gust.
+- [ ] Separar el historial de este archivo en `state-history.md`.
